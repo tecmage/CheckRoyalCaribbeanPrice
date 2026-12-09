@@ -173,7 +173,8 @@ def fetch_bookings(account) -> List[Dict[str, Any]]:
     brand_code = "R" if account.is_royal else "C"
     url = f"https://aws-prd.api.rccl.com/v1/profileBookings/enriched/{account.access.id}"
     resp = crccl._execute_api_request(account, "GET", url,
-                                      params={"brand": brand_code, "includeCheckin": "true"})
+                                      params={"brand": brand_code, "includeCheckin": "true"},
+                                      headers=crccl.PROFILE_BOOKINGS_HEADERS)
     if resp is None:
         return []
     try:

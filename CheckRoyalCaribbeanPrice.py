@@ -58,6 +58,19 @@ from urllib.parse import parse_qs, quote, urlencode, urlparse
 # Immutable configuration settings
 USER_AGENT_WEB = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:159.0) Gecko/20100101 Firefox/159.0'
 APPKEY_WEB = 'hyNNqIPHHzaLzVpcICPdAdbFV8yvTsAm'
+# Akamai (Dec 2026, jdeath #153) 403s the profileBookings endpoint for browser
+# user-agents unless a short-lived akamai-bm-telemetry header rides along. The
+# Royal mobile app's identity is still let through, so every caller of
+# /v1/profileBookings/enriched must send these. Live-probed 2026-12-08: the
+# user-agent is the part that matters, and it only passes over a curl_cffi
+# impersonated session - plain `requests` is refused even with these headers.
+PROFILE_BOOKINGS_HEADERS = {
+    'appkey': 'cdCNc04srNq4rBvKofw1aC50dsdSaPuc',
+    'accept': 'application/json',
+    'platform': 'android',
+    'user-agent': 'royal/1.75.0 (com.rccl.royalcaribbean; build:2546; android 13) okhttp/4.12.0',
+    'appversion': '1.75.0',
+}
 
 # API timeout / retry behavior
 # Seconds before giving up on an API call so a stalled connection cannot hang the run
@@ -1940,18 +1953,9 @@ def get_voyages(
     # Get the current bookings from the servier
     brand_code = "R" if account_info.is_royal else "C"
     params = {'brand': brand_code, 'includeCheckin': 'true'}
-    
-    # Patch To Use Mobile Override
-    headers = {
-        'appkey': 'cdCNc04srNq4rBvKofw1aC50dsdSaPuc',
-        'accept': 'application/json',
-        'platform': 'android',
-        'user-agent': 'royal/1.75.0 (com.rccl.royalcaribbean; build:2546; android 13) okhttp/4.12.0',
-        'appversion': '1.75.0',
-    }
-    
     url = f'https://aws-prd.api.rccl.com/v1/profileBookings/enriched/{account_id}'
-    response = _execute_api_request(account_info, "GET", url, params=params,headers=headers)
+    response = _execute_api_request(account_info, "GET", url, params=params,
+                                    headers=PROFILE_BOOKINGS_HEADERS)
     if response is None:
         log(f"{YELLOW}Could not retrieve bookings after retries; skipping this account{RESET}")
         return
