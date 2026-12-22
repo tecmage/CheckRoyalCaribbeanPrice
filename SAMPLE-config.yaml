@@ -18,7 +18,7 @@ displayCruisePrices: true
 minimumSavingAlert: 0.00 # Optional, only alert when savings are >= this amount (per-night/per-day items use total savings per item)
 notifyOnError: false # Optional, send Apprise alert if the script fails (default: false)
 requestTimeout: 30 # Optional, seconds to wait for each API response before retrying/giving up (default: 30). Raise this if you see timeout errors
-#bookingsUserAgent: 'royal/1.75.0 (com.rccl.royalcaribbean; build:2546; android 13) okhttp/4.12.0' # Optional, mobile-app user-agent to try first if the booking-details request is refused (see docs/config.md)
+#bookingsUserAgent: 'royal/1.82.1 (com.rccl.royalcaribbean; build:2593; android 15) okhttp/4.12.1' # Optional, mobile-app user-agent to try first if the booking-details request is refused (see docs/config.md)
 reservationPricePaid:
   - reservation: '1234567'
     paidPrice: 3989.48

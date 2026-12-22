@@ -50,13 +50,30 @@ A separate tool in this repo that browses **any** Royal Caribbean or Celebrity s
 
 ### Fork-Only Tools
 
-This fork carries extra standalone scripts – see [FORK-TOOLS.md](FORK-TOOLS.md):
+This is the `fork-tools` branch of `tecmage/CheckRoyalCaribbeanPrice`. It tracks jdeath's `main` (merged regularly, so everything above applies unchanged) and adds the scripts below. Full options and behavior for each are in [FORK-TOOLS.md](FORK-TOOLS.md).
 
-- `FindBackToBackCabins.py` – find cabins you can keep across consecutive sailings (back-to-back), or list a sailing's open cabins with prices; port/starboard, deck, category, hump and quality filters. No account needed.
-- `CheckRoyalCaribbeanUpgrades.py` – what upgrading each booked cruise would cost (two deltas: vs what you paid, and vs your category's current rate), with Club Royale casino-rate detection and optional Apprise alerts.
-- `CheckRoyalCaribbeanCasinoOffers.py` – track Club Royale casino offers and their reserve-by deadlines.
-- `CheckRoyalCaribbeanCruiseHistory.py` – past cruise history with roommate matching across household accounts, plus Crown & Anchor points/tier projections.
-- `CheckRoyalCaribbeanGui.py` – a desktop GUI wrapping all of the above (and the price checker/browser): one tab per config file, live colored output, ship/sailing dropdowns, HTML reports, run-all and repeat timers. `pyinstaller CheckRoyalCaribbeanGui.spec` builds a windowed exe.
+```
+git clone -b fork-tools https://github.com/tecmage/CheckRoyalCaribbeanPrice
+pip install -r requirements.txt
+python CheckRoyalCaribbeanGui.py        # or run any script directly
+```
+
+| Script | What it does | Account needed? |
+| --- | --- | --- |
+| `SearchRoyalCaribbeanCruises.py` | Search Royal Caribbean sailings by date window, nights, ship, departure port, destination, port of call and cabin class, then live-price the cheapest matches for your party with your loyalty number, residency and senior/military/police/fire qualifiers. Can price solo sailings with the DP340 Diamond Plus code and show the saving, skip guarantee (GTY) or Studio cabins, apply a total or per-night budget, and build back-to-back chains whose combined nights meet your target. Royal only. | Optional (`--public` for public prices) |
+| `FindBackToBackCabins.py` | Find cabins that stay open across consecutive sailings so you never move (back-to-back), list a single sailing's open cabins with prices, or price chains leg-by-leg. Port/starboard, deck, category, hump and deck-quality filters. Royal and Celebrity. | No |
+| `CheckRoyalCaribbeanUpgrades.py` | What moving each booked cruise to a better stateroom would cost, as two deltas: against what you paid, and against your category's current rate. Detects Club Royale casino rates and the fare's deposit type, and can send Apprise alerts below a threshold. | Yes |
+| `CheckRoyalCaribbeanCasinoOffers.py` | List active Club Royale offers with reserve-by dates, highlight COMP over GOBO, and warn (optionally via Apprise) as deadlines approach. Upstream ships its own version of this script; the one here is this fork's rework. Royal only. | Yes |
+| `CheckRoyalCaribbeanCruiseHistory.py` | Past cruises per account with roommate matching across household accounts, upcoming bookings, and Crown & Anchor points, tier and milestone projections (suite/solo multipliers, double-points promos, points not posted yet). | Yes |
+| `CheckRoyalCaribbeanGui.py` | Tkinter desktop GUI for all seven scripts (the five above plus the price checker and the browser): one tab per config file, an options form per script, live colored output, ship and sail-date dropdowns, HTML reports, Run All Tabs and a repeat timer. `pyinstaller CheckRoyalCaribbeanGui.spec` builds a windowed Windows exe. | Per script |
+
+The branch also carries a few changes to the upstream scripts ([details](FORK-TOOLS.md#changes-to-the-upstream-scripts)):
+
+- **Price checker** – the booking-details request falls back through several mobile-app identities when Royal's bot protection refuses one (`bookingsUserAgent` in the config adds your own), and group bookings, for which Royal publishes no balance, are shown as presumed paid once their final-payment date has passed.
+- **Browse script** – `-M` (MDR menus only), `-t` (menu-names table), `-m` (pick meal services) and `-n` (no kids menus).
+
+Tests for all of it run with `python -m pytest unittests/`.
+
 ### Credits
 
 Thanks to contributors:

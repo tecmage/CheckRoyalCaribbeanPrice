@@ -1,9 +1,12 @@
 # Fork-Only Tools
 
 Extra standalone scripts that live on this fork (`tecmage/CheckRoyalCaribbeanPrice`,
-branch `fork-tools`) alongside the main price checker. Each reuses the main
-script's login / logging / API plumbing where it needs an account, and all of them
-need `curl_cffi` (same as the main script) to get past the cruise line's edge servers.
+branch `fork-tools`) alongside the main price checker. The branch tracks jdeath's
+`main`, which is merged in regularly. Each script reuses the main script's login /
+logging / API plumbing where it needs an account, and all of them need `curl_cffi`
+(same as the main script) to get past the cruise line's edge servers – nothing beyond
+the upstream `requirements.txt`. Account-based scripts read the same `config.yaml`
+as the price checker (`-c`).
 
 - [FindBackToBackCabins.py](#findbacktobackcabinspy) – find cabins you can keep across
   consecutive sailings (no account needed)
@@ -18,6 +21,8 @@ need `curl_cffi` (same as the main script) to get past the cruise line's edge se
   for loyalty pricing, or `--public`)
 - [CheckRoyalCaribbeanGui.py](#checkroyalcaribbeanguipy) – desktop GUI that wraps all of the scripts:
   config tabs per account, live colored output, HTML reports
+- [Changes to the upstream scripts](#changes-to-the-upstream-scripts) – what this branch
+  alters in the price checker and the browse script
 
 ---
 
@@ -58,6 +63,7 @@ Filters and tags:
 | `--connecting-permitted` | connecting staterooms are excluded by default; this re-includes them (tagged `[connecting]`) |
 | `--adults` / `--children`, `--min-legs`, `--limit` | occupancy, minimum chain length, output cap |
 | `--brand`, `--sub` | force `R`/`C` when not giving `--ship` (auto-detected otherwise); raw subtype code for power users (usually use `--category`) |
+| `--debug-pricing` | dump the raw pricing fields the API returns (to stderr), for troubleshooting a price |
 | `--price-chains` | price each consecutive chain leg-by-leg instead of hunting same-cabin runs: cheapest category per class on every leg with per-night breakdowns and per-class chain totals. Cabin moves are allowed, so guarantee (`[GTY]`) rates are included. Type/category/side/deck filters do not apply |
 
 All values are case-insensitive. Prices are the tax-inclusive party total at the public
@@ -128,7 +134,8 @@ carries the code is called out.
 ## CheckRoyalCaribbeanCasinoOffers.py
 
 Tracks the account's active **Club Royale casino offers** (the bookable offer codes
-like `26XXX###`) and alerts when a reserve-by deadline is approaching.
+like `26XXX###`) and alerts when a reserve-by deadline is approaching. Upstream
+carries its own version of this script; the one on this branch is the fork's rework.
 
 ```
 python CheckRoyalCaribbeanCasinoOffers.py -c config.yaml --warn-days 14
@@ -181,7 +188,8 @@ python CheckRoyalCaribbeanCruiseHistory.py -c config.yaml --new-double-points 34
   ((base + suite) x2 + solo: solo earns 3/night, suite solo 5/night). The API has no
   booking date, so you supply the IDs either way
 
-Output is console-only (plus `logFile` if configured); nothing is written to disk.
+Output is console-only (plus `logFile` if configured); the only file the script
+writes is the sailed-bookings memory described above.
 If `historyDb` is set in config.yaml (the main price checker's opt-in SQLite layer),
 the report also flags **points that haven't posted yet**: cruises the price checker
 snapshotted that have already ended but are missing from the loyalty ledger, with the
@@ -222,9 +230,13 @@ python SearchRoyalCaribbeanCruises.py --public --ships Utopia,Icon --adults 2 --
 | `--adults`, `--children` | party; prices are party totals incl. taxes & fees |
 | `--max-price`, `--max-per-night` | budget on the cheapest wanted class |
 | `--sort` | `price` (default), `pernight`, `date` |
+| `--limit N` | rows shown (default 30) |
 | `--reprice N` | live-price the N cheapest matches (default 30; 0 = search prices only) |
 | `--dp340` | `auto` (default) / `compare` / `on` / `off` – see below |
 | `--senior`, `--military`, `--police`, `--fire` | pricing qualifiers |
+| `--currency` | pricing currency (default `USD`) |
+| `--links` | list a booking link for each row under the table |
+| `-c` / `--config` | config file to log in with |
 | `--account` | which `accountInfo` entry (1-based or part of the username) |
 | `--public` | no login: public prices, no loyalty/state/DP340 |
 
@@ -236,6 +248,12 @@ occupancy (`adults:1` is the real solo price). The cheapest N are then live-pric
 through the room-selection rooms API – the same POST the price checker uses – with
 your Crown & Anchor number, residency state and qualifiers. Search-only prices are
 marked `*`.
+
+With a budget set, only matches whose search price is near the budget are live-priced,
+and rows whose live price ends up over it are dropped. When that (or a sold-out class)
+empties the table, the script says how many were dropped and why, with the closest miss.
+The login fetches only your profile, so the search does not depend on Royal's
+sailing-history service being up.
 
 **DP340** (Diamond Plus single-supplement code) applies only to 1 adult with no
 children and needs a Crown & Anchor number. In `auto`/`compare` each sailing is
@@ -261,8 +279,9 @@ Royal only – the cruiseSearch graph does not index Celebrity (issue #77).
 
 ## CheckRoyalCaribbeanGui.py
 
-A **desktop GUI (Tkinter, no extra dependencies)** that wraps all of the scripts in
-one dark-themed window:
+A **desktop GUI (Tkinter, no extra dependencies)** that wraps all seven scripts in
+one dark-themed window – Price Checker, Cabin Upgrades, Casino Offers, Cruise History,
+Back-to-Back Cabins, Cruise Planner Browser and Cruise Search:
 
 ```
 python CheckRoyalCaribbeanGui.py
@@ -289,8 +308,41 @@ python CheckRoyalCaribbeanGui.py
 - Scripts run as child processes, so the GUI never interferes with CLI/cron/Docker
   usage. Settings persist in `gui_settings.json` (gitignored, next to the script/exe).
 
-**Windows exe**: `pyinstaller CheckRoyalCaribbeanGui.spec` (windowed; bundles the six scripts and
+**Windows exe**: `pyinstaller CheckRoyalCaribbeanGui.spec` (windowed; bundles the seven scripts and
 runs them via the exe's internal `--run-script` dispatch). Because the scripts are bundled at
 build time, the exe keeps running its built-in copies until you rebuild it - run the `.py`
 directly if you want script changes picked up immediately. Unit tests for its helpers
 live in `unittests/test_gui_helpers.py`.
+
+---
+
+## Changes to the upstream scripts
+
+Besides the added scripts, this branch changes two of upstream's own:
+
+**CheckRoyalCaribbeanPrice.py**
+
+- *Booking-details fallback.* Royal's bot protection (Akamai) only releases the
+  enriched bookings to its own mobile apps. Upstream sends one app identity; here the
+  request goes through `fetch_profile_bookings()`, which tries an Android and then an
+  iOS app user-agent, remembers the one that worked for the rest of the run, and tells
+  a bot-protection block apart from an ordinary failure. If every identity is refused
+  it says so plainly and reports how many bookings are being withheld.
+  `bookingsUserAgent` in `config.yaml` puts your own user-agent first
+  (see [docs/config.md](docs/config.md)). Cabin Upgrades and Cruise History use the same call.
+- *Group bookings in the payment summary.* Royal publishes no balance for group
+  bookings, and its paid-in-full flag is not reliable for them. In the end-of-run
+  check-in / final-payment table a group booking with no reported balance shows
+  `(paid - presumed, group booking)` once its final-payment date has passed and
+  `(group booking - balance not available)` before that. A balance Royal does report,
+  or a `reservationsPaidInFull` entry, always wins.
+
+**BrowseRoyalCaribbeanPrice.py** – Main Dining Room menu options
+(see [docs/browse.md](docs/browse.md)):
+
+| Option | Meaning |
+| --- | --- |
+| `-M`, `--menusonly` | print only the MDR menus; skips cabin prices, add-ons and activities |
+| `-t`, `--menutable` | one line per day with the menu names instead of the full menus |
+| `-m`, `--meals` | only these services: `breakfast`, `brunch`, `lunch`, `dinner` (comma-separated) |
+| `-n`, `--nokidsmenus` | leave the kids menus out |

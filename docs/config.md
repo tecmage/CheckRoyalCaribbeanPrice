@@ -110,7 +110,7 @@ requestTimeout: 60
 
 Royal's bot protection (Akamai) only releases booking details to its own mobile apps, so the script asks for them with a mobile-app user-agent. If a run reports that the booking-details request was refused, you can supply a newer app user-agent here without waiting for an updated release. It is tried first; the built-in Android and iOS ones remain as fallbacks. Leave it out unless you need it.
 ```yaml
-bookingsUserAgent: 'royal/1.75.0 (com.rccl.royalcaribbean; build:2546; android 13) okhttp/4.12.0'
+bookingsUserAgent: 'royal/1.82.1 (com.rccl.royalcaribbean; build:2593; android 15) okhttp/4.12.1'
 ```
 
 The end-of-run summary table (see [Output](output.md) section) shows whether each cruise is paid in full. Travel agent bookings often expose no payment status via the API, so those show as "status unknown". If you have verified with your travel agent that a reservation is paid in full, list it here to show it as paid: (Group bookings are handled automatically: Royal publishes no balance for them, so one that is still active after its final-payment date is shown as "paid - presumed, group booking", and before that date as "group booking - balance not available".)
