@@ -254,6 +254,11 @@ SCRIPTS = [
                   'AN:20260920:7:solo. Remembered for the first account in this tab and '
                   'estimated until Crown & Anchor posts it. Comma-separate several. '
                   'Cruises this script has seen before are remembered automatically.'),
+        Field("Don't save sailed-bookings file", '--no-sailed-memory', kind='check',
+              tip='Do not read or write data/sailed-bookings.json (guest counts and room '
+                  'type of bookings this script has seen - no names). Without it, a cruise '
+                  'that ended but has not posted is only listed while Royal still shows it, '
+                  'and "Sailed, not posted" applies to this run only.'),
     ]),
     ScriptDef('Back-to-Back Cabins', 'FindBackToBackCabins.py', uses_config=False, fields=[
         # --ship and --type are required: without them the script falls back to

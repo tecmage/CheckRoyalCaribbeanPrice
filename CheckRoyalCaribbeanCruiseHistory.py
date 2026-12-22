@@ -43,18 +43,32 @@ SHIP_NAMES: Dict[str, str] = {}
 SAILED_FILE_DEFAULT = "data/sailed-bookings.json"
 
 
-def load_accounts(config_path: str) -> Tuple[List[Any], List[str], Optional[str], str]:
+SAILED_FILE_OFF = ("none", "off", "false", "no")
+
+
+def resolve_sailed_file(value: Any) -> Optional[str]:
+    """`sailedBookingsFile` config value -> path, or None when the memory is
+    switched off (false / none / off / no). Unset or blank means the default."""
+    if value is False:
+        return None
+    text = str(value).strip() if value is not None else ""
+    if not text:
+        return SAILED_FILE_DEFAULT
+    return None if text.lower() in SAILED_FILE_OFF else text
+
+
+def load_accounts(config_path: str) -> Tuple[List[Any], List[str], Optional[str], Optional[str]]:
     """Log every account in. Returns (accounts, skipped, history_db, sailed_file)
     where skipped holds the masked usernames that failed login, history_db is
     the price checker's optional SQLite path (used to spot sailed-but-unposted
     points), and sailed_file is this script's own record of bookings seen
-    (`sailedBookingsFile`, default data/sailed-bookings.json)."""
+    (`sailedBookingsFile`, default data/sailed-bookings.json; None = switched off)."""
     with open(config_path) as f:
         data = crccl.expand_env_vars(yaml.safe_load(f)) or {}
     crccl.setup_hybrid_logging(data.get("logFile"))
     crccl.set_bookings_user_agent(data.get("bookingsUserAgent"))
     history_db = data.get("historyDb")
-    sailed_file = str(data.get("sailedBookingsFile") or SAILED_FILE_DEFAULT)
+    sailed_file = resolve_sailed_file(data.get("sailedBookingsFile"))
 
     entries = data.get("accountInfo") or []
     if not entries:
@@ -737,8 +751,11 @@ def pending_ledger_sailings(db_path: Optional[str], username: str,
 SAILED_KEEP_DAYS = 120          # give up on an entry that never posts
 
 
-def load_sailed_file(path: str) -> Dict[str, Any]:
-    """Missing file starts fresh; an unreadable one is reported and NOT overwritten."""
+def load_sailed_file(path: Optional[str]) -> Dict[str, Any]:
+    """Missing file starts fresh; an unreadable one is reported and NOT overwritten.
+    path None = memory switched off: nothing is read, and nothing will be written."""
+    if not path:
+        return {"version": 1, "accounts": {}, "_readonly": True}
     empty = {"version": 1, "accounts": {}}
     try:
         with open(path, encoding="utf-8") as f:
@@ -755,8 +772,8 @@ def load_sailed_file(path: str) -> Dict[str, Any]:
     return data
 
 
-def save_sailed_file(path: str, store: Dict[str, Any]) -> None:
-    if store.get("_readonly"):
+def save_sailed_file(path: Optional[str], store: Dict[str, Any]) -> None:
+    if not path or store.get("_readonly"):
         return
     try:
         os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
@@ -1096,6 +1113,12 @@ def main() -> None:
                              "SR:20260913:7:2:suite). Remembered for the first account in the "
                              "config and estimated until Crown & Anchor posts it. Repeatable, or "
                              "comma-separated")
+    parser.add_argument("--no-sailed-memory", action="store_true",
+                        help="Do not read or write the sailed-bookings file "
+                             "(data/sailed-bookings.json, or sailedBookingsFile in the config). "
+                             "Cruises that ended but have not posted are then only listed while "
+                             "Royal still shows them, and --sailed applies to this run only. "
+                             "Same as sailedBookingsFile: none in the config")
     args = parser.parse_args()
     sailed_specs = [s.strip() for chunk in args.sailed for s in chunk.split(",") if s.strip()]
     promo_ids = frozenset(i.strip() for i in args.double_points.split(",") if i.strip())
@@ -1106,6 +1129,8 @@ def main() -> None:
               f"using the new-promo math for them.", file=sys.stderr)
 
     accounts, skipped, history_db, sailed_file = load_accounts(args.config)
+    if args.no_sailed_memory:
+        sailed_file = None
     try:
         _run_report(accounts, skipped, promo_ids, new_promo_ids, history_db,
                     pending_points=args.pending_points, sailed_file=sailed_file,
@@ -1119,7 +1144,7 @@ def _run_report(accounts: List[Any], skipped: List[str], promo_ids: frozenset,
                 new_promo_ids: frozenset = frozenset(),
                 history_db: Optional[str] = None,
                 pending_points: int = 0,
-                sailed_file: str = SAILED_FILE_DEFAULT,
+                sailed_file: Optional[str] = SAILED_FILE_DEFAULT,
                 sailed_specs: Optional[List[str]] = None) -> None:
     store = load_sailed_file(sailed_file)
     for err in add_manual_sailed(store, accounts[0][0].username, sailed_specs or []):

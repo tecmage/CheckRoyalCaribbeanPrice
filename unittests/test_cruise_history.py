@@ -1,5 +1,9 @@
 """Pure-helper tests for CheckRoyalCaribbeanCruiseHistory (no network, no display)."""
 
+import pytest
+
+import CheckRoyalCaribbeanCruiseHistory as hist
+
 from CheckRoyalCaribbeanCruiseHistory import mask_username, missing_note
 
 
@@ -521,3 +525,24 @@ def test_show_yearly_shows_credited_points_in_the_current_year(monkeypatch):
     assert rows[1][:2] == [year, "posted"] and rows[1][2:4] == ["+14", "21"] and "not itemized" in " ".join(rows[1])
     assert rows[2][:6] == [year, "est", "+1", "+7", "+14", "35"]
     assert rows[3] == ["w/", "booked", "2", "14", "35"]            # ends on balance + booked, like the tier line
+
+
+@pytest.mark.parametrize("value, expected", [
+    (None, hist.SAILED_FILE_DEFAULT), ("", hist.SAILED_FILE_DEFAULT), ("  ", hist.SAILED_FILE_DEFAULT),
+    (False, None), ("none", None), ("OFF", None), ("false", None), ("no", None),
+    ("my/sailed.json", "my/sailed.json"),
+])
+def test_resolve_sailed_file(value, expected):
+    assert hist.resolve_sailed_file(value) == expected
+
+
+def test_sailed_memory_off_reads_and_writes_nothing(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    store = hist.load_sailed_file(None)
+    assert store["accounts"] == {}
+    # a --sailed cruise still counts for this run...
+    assert hist.add_manual_sailed(store, "user@example.com", ["AN:20260920:7:solo"]) == []
+    assert store["accounts"]
+    # ...but nothing reaches the disk
+    hist.save_sailed_file(None, store)
+    assert list(tmp_path.rglob("*")) == []

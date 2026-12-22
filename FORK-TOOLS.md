@@ -180,7 +180,10 @@ python CheckRoyalCaribbeanCruiseHistory.py -c config.yaml --new-double-points 34
   that has sailed but not posted under "Points not posted yet", estimated in the
   projection. A cruise it never saw can be entered once with
   `--sailed SHIP:YYYYMMDD:NIGHTS[:GUESTS][:suite]` (e.g. `--sailed AN:20260920:7:solo`;
-  first account in the config); it is remembered and drops out by itself once posted
+  first account in the config); it is remembered and drops out by itself once posted.
+  To keep the file from being read or written at all, pass `--no-sailed-memory` (GUI:
+  *Don't save sailed-bookings file*) or set `sailedBookingsFile: none` in the config;
+  a `--sailed` cruise then counts for that run only
 - C&A points projection for booked cruises (suite/solo multipliers, crystal-block and
   Diamond-Plus milestone math), with `--double-points` to mark bookings made during the
   original double-points promo ((base + suite + solo) x2) and `--new-double-points` for
@@ -189,7 +192,8 @@ python CheckRoyalCaribbeanCruiseHistory.py -c config.yaml --new-double-points 34
   booking date, so you supply the IDs either way
 
 Output is console-only (plus `logFile` if configured); the only file the script
-writes is the sailed-bookings memory described above.
+writes is the sailed-bookings memory described above, and not even that with
+`--no-sailed-memory`.
 If `historyDb` is set in config.yaml (the main price checker's opt-in SQLite layer),
 the report also flags **points that haven't posted yet**: cruises the price checker
 snapshotted that have already ended but are missing from the loyalty ledger, with the
