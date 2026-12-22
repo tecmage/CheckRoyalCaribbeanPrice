@@ -13,6 +13,9 @@ need `curl_cffi` (same as the main script) to get past the cruise line's edge se
   Royale casino offers and their reserve-by deadlines (uses your account)
 - [CheckRoyalCaribbeanCruiseHistory.py](#checkroyalcaribbeancruisehistorypy) – past
   cruise history, roommate matching across accounts, C&A tier progress (uses your account)
+- [SearchRoyalCaribbeanCruises.py](#searchroyalcaribbeancruisespy) – search sailings by
+  your criteria and price them, optionally with the DP340 solo code (uses your account
+  for loyalty pricing, or `--public`)
 - [CheckRoyalCaribbeanGui.py](#checkroyalcaribbeanguipy) – desktop GUI that wraps all of the scripts:
   config tabs per account, live colored output, HTML reports
 
@@ -193,6 +196,69 @@ sections rather than silently shrinking them.
 
 ---
 
+## SearchRoyalCaribbeanCruises.py
+
+Finds Royal Caribbean sailings that match your criteria and prices them for your
+party. GUI: **Cruise Search** (form values are remembered per config tab).
+
+```
+python SearchRoyalCaribbeanCruises.py -c config.yaml --start 2027-01-01 --end 2027-04-30 \
+    --nights 6-9 --ports FLL,MIA --classes balcony --max-price 2500
+python SearchRoyalCaribbeanCruises.py --public --ships Utopia,Icon --adults 2 --links
+```
+
+| Option | Meaning |
+|---|---|
+| `--start` / `--end` | sail-date window (default tomorrow → +18 months) |
+| `--nights` | `7`, `6-9`, `10+`, `-5` |
+| `--ships`, `--avoid-ships` | ship codes or name fragments (`WN`, `Utopia`) |
+| `--ports`, `--destinations` | departure port / destination codes or names (`FLL`, `Galveston`, `CARIB`, `Alaska`) |
+| `--visits` | must call at one of these port codes (`CCY`) |
+| `--classes` | `interior,oceanview,balcony,suite` (default all) |
+| `--exclude-gty`, `--exclude-studio` | leave guarantee cabins (Royal's `guarantee` flag) or Studio cabins out of live prices; a class with nothing else left shows `excluded` |
+| `--b2b` | also list back-to-back chains whose **combined** nights meet `--nights` (e.g. 3 + 4 for 7) |
+| `--b2b-legs N` | most sailings per chain (2-4, default 2) |
+| `--b2b-ship-change` | allow switching ships between legs (same port, same day) |
+| `--adults`, `--children` | party; prices are party totals incl. taxes & fees |
+| `--max-price`, `--max-per-night` | budget on the cheapest wanted class |
+| `--sort` | `price` (default), `pernight`, `date` |
+| `--reprice N` | live-price the N cheapest matches (default 30; 0 = search prices only) |
+| `--dp340` | `auto` (default) / `compare` / `on` / `off` – see below |
+| `--senior`, `--military`, `--police`, `--fire` | pricing qualifiers |
+| `--account` | which `accountInfo` entry (1-based or part of the username) |
+| `--public` | no login: public prices, no loyalty/state/DP340 |
+
+How it works: the public `cruiseSearch` graph behind royalcaribbean.com/cruises
+returns the candidates (filtered server-side on dates/nights/ship/port/destination
+codes, then re-checked per sailing here – one search "cruise" groups sailings of
+different lengths). Its price is the cheapest per-person fare incl. taxes for your
+occupancy (`adults:1` is the real solo price). The cheapest N are then live-priced
+through the room-selection rooms API – the same POST the price checker uses – with
+your Crown & Anchor number, residency state and qualifiers. Search-only prices are
+marked `*`.
+
+**DP340** (Diamond Plus single-supplement code) applies only to 1 adult with no
+children and needs a Crown & Anchor number. In `auto`/`compare` each sailing is
+priced with and without the code and the saving is shown as `875 (-241)`; `on` sends
+only the DP340 request (half the calls). Royal is the authority on eligibility: a
+rejected code comes back as an `INVALID_COUPON_CODE` advisory and the DP340 column
+says `rejected` (Dec 2026: the code was accepted for a 337-point account, so the
+script does not pre-filter on 340 points).
+
+**Back-to-backs** (`--b2b`): a chain's next leg must depart the port where the
+previous leg ended (the last call in its itinerary, so one-ways work) on the day
+it arrives – same ship unless `--b2b-ship-change`. Leg lengths are unrestricted;
+only the combined nights must meet `--nights`. The first leg must start in the
+date window from a wanted departure port, ship filters apply to every leg, and
+destination / `--visits` are satisfied by any leg. Chains get their own table
+(`7 (3+4)` in the N column, legs listed underneath); each leg is live-priced and
+the chain price is the sum of each leg's cheapest cabin per class – staying in one
+cabin can cost more, which is what FindBackToBackCabins.py checks.
+
+Royal only – the cruiseSearch graph does not index Celebrity (issue #77).
+
+---
+
 ## CheckRoyalCaribbeanGui.py
 
 A **desktop GUI (Tkinter, no extra dependencies)** that wraps all of the scripts in
@@ -210,6 +276,12 @@ python CheckRoyalCaribbeanGui.py
   Back-to-Back and the Cruise Planner Browser get live dropdowns: the fleet list
   (brand-filtered, new ships' ALL-CAPS API names normalized to display casing) and,
   for the Cruise Planner Browser, a ship's actual sailing dates after picking it.
+- **Cruise Planner Browser menu options**: an *MDR menus only* checkbox (`-M`) skips the
+  cabin prices, add-ons and activities and prints just the dining room menus; *Menu names
+  table* (`-t`) prints one line per day with the menu names instead of the full menus; *MDR meals*
+  (`-m`) picks the services and, as a GUI-only default, opens set to `lunch,dinner` (clear
+  it for every service); *Exclude kids menus* (`-n`) drops the kids menus. The script's own
+  defaults print everything, so command-line and upstream users are unaffected.
 - **Run / Refresh, Run All Tabs** (each config sequentially), **Stop**, repeat-every-N-hours
   timer, and per-run **HTML reports** (Export button, or auto-export to `reports/`).
 - Output pane: ANSI colors rendered, smart autoscroll, Ctrl+F search, font zoom

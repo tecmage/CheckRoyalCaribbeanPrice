@@ -1,4 +1,5 @@
 import json
+import re
 import logging
 import pytest
 import requests
@@ -14,6 +15,11 @@ from BrowseRoyalCaribbeanPrice import (
     get_cruise_price_from_API,
     get_MDR_locations,
     get_products_graph_all_pages,
+    is_kids_menu,
+    menu_service,
+    parse_meals,
+    print_MDR_menus,
+    short_menu_name,
     get_ships_web,
     get_sailing_details_web,
     get_sailings_web,
@@ -1070,3 +1076,220 @@ class TestBrowseHardening:
             stdin.isatty.return_value = False
             main([])
         assert any("Non-interactive run" in m for m in logged)
+
+
+class TestMDRMenuFilters:
+    """print_MDR_menus prints every meal service by default; -m/--meals limits
+    it and -n/--nokidsmenus leaves out the kids menus. Live API values
+    (Nov 2026): timeOfDay is one of Breakfast / Brunch / Lunch / Dinner / Wine;
+    Royal's kids menu is 'Royal Main Dining Kids Version 2' (lunch and dinner)."""
+
+    @staticmethod
+    def _menu(day, time_of_day, name, items=("Soup",)):
+        return {"day": day, "timeOfDay": time_of_day, "name": name,
+                "sections": [{"name": "Starters", "menuItems": [{"title": t} for t in items]}]}
+
+    FULL_DAY = [
+        _menu.__func__(1, "Breakfast", "Royal Main Dining Breakfast Version 6"),
+        _menu.__func__(1, "Brunch", "Royal MDR Brunch Menu 2"),
+        _menu.__func__(1, "Lunch", "Royal Main Dining Lunch 2 Version 4"),
+        _menu.__func__(1, "Dinner", "Royal MDR Welcome Aboard Dinner Menu"),
+        _menu.__func__(1, "Wine", "Royal MDR US Wine Menu"),
+        _menu.__func__(2, None, "Mystery Menu"),
+    ]
+
+    def _run(self, menus, **kwargs):
+        resp = MagicMock(spec=requests.Response)
+        resp.json.return_value = {"data": {"venues": {"venues": [
+            {"id": "MADR3", "title": "Main Dining Room 3", "menus": menus}]}}}
+        logged = []
+        with patch('BrowseRoyalCaribbeanPrice._execute_api_request', return_value=resp), \
+             patch('BrowseRoyalCaribbeanPrice.log', side_effect=lambda m="", *a, **k: logged.append(str(m))):
+            print_MDR_menus("IC", "20261205", ["MADR3"], {1: "Miami", 2: "At Sea", 3: "Nassau"}, **kwargs)
+        return "\n".join(logged)
+
+    def test_every_service_prints_by_default(self):
+        """Upstream behaviour is unchanged when -m is not given: only the wine
+        list is dropped, and a menu with no timeOfDay still prints."""
+        out = self._run(self.FULL_DAY)
+        for shown in ("Breakfast Version 6", "Brunch Menu 2", "Lunch 2 Version 4",
+                      "Welcome Aboard Dinner Menu", "Mystery Menu"):
+            assert shown in out, shown
+        assert "Wine Menu" not in out
+
+    def test_meals_option_limits_services(self):
+        out = self._run(self.FULL_DAY, meals=frozenset({"lunch", "dinner"}))
+        assert "Lunch 2 Version 4" in out and "Welcome Aboard Dinner Menu" in out
+        for skipped in ("Breakfast", "Brunch", "Wine Menu", "Mystery"):
+            assert skipped not in out, skipped
+
+    def test_time_of_day_match_is_case_insensitive(self):
+        out = self._run([self._menu(3, "DINNER", "Celebrity EG Cyprus Dinner Menu 1")],
+                        meals=frozenset({"dinner"}))
+        assert "Cyprus Dinner Menu 1" in out
+
+    def test_kids_menus_print_by_default(self):
+        out = self._run([self._menu(1, "Dinner", "Royal Main Dining Kids Version 2", items=("Chicken Fingers",))])
+        assert "Kids Version 2" in out and "Chicken Fingers" in out
+
+    def test_kids_menus_excluded_on_request(self):
+        out = self._run([
+            self._menu(1, "Dinner", "Royal Main Dining Kids Version 2", items=("Chicken Fingers",)),
+            self._menu(1, "Dinner", "Royal MDR Italian Dinner Menu", items=("Lasagna",)),
+            self._menu(2, "Lunch", "Royal Main Dining Kids Version 2"),
+            self._menu(2, "Lunch", "Celebrity Cosmopolitan Lunch 3"),
+        ], include_kids=False)
+        assert "Kids" not in out and "Chicken Fingers" not in out
+        assert "Italian Dinner Menu" in out and "Lasagna" in out
+        assert "Cosmopolitan Lunch 3" in out
+
+    def test_is_kids_menu_matches_whole_words_only(self):
+        assert is_kids_menu("Royal Main Dining Kids Version 2")
+        assert is_kids_menu("Children's Dinner Menu")
+        assert is_kids_menu("KIDS MENU")
+        assert not is_kids_menu("Royal MDR Steak and Kidney Pie Night")
+        assert not is_kids_menu("")
+        assert not is_kids_menu(None)
+
+    def test_parse_meals(self):
+        import argparse
+        assert parse_meals("lunch,dinner") == frozenset({"lunch", "dinner"})
+        assert parse_meals(" Lunch , DINNER, ") == frozenset({"lunch", "dinner"})
+        assert parse_meals("dinner") == frozenset({"dinner"})
+        assert parse_meals("all") is None
+        assert parse_meals("") is None
+        with pytest.raises(argparse.ArgumentTypeError, match="tea"):
+            parse_meals("lunch,tea")
+
+    def test_main_rejects_unknown_meal_service(self):
+        with patch('BrowseRoyalCaribbeanPrice.setup_hybrid_logging'), \
+             pytest.raises(SystemExit):
+            main(['-m', 'tea', '-s', 'Allure'])
+
+    def test_menu_service_maps_every_fleet_time_of_day(self):
+        """timeOfDay values seen in a Nov 2026 scan of every ship's next sailing."""
+        assert menu_service("Breakfast") == "breakfast"
+        assert menu_service("Brunch") == "brunch"
+        assert menu_service("Lunch") == "lunch"
+        assert menu_service("Dinner") == "dinner"
+        for seating in ("Early", "Late", "First Seating", "Second Seating", "My Time Dining",
+                        "Celebrity Select Dining", "Celebrity Select Early", "Celebrity Select Late"):
+            assert menu_service(seating) == "dinner", seating
+        assert menu_service("Wine") is None
+        assert menu_service("Bar") is None
+        # an unknown or missing timeOfDay falls back to the menu's own name
+        assert menu_service("", "Royal MDR Italian Dinner Menu") == "dinner"
+        assert menu_service(None, "Royal Main Dining Lunch 2 Version 4") == "lunch"
+        assert menu_service(None, "Royal Main Dining Kids Version 3") is None
+
+    def test_meals_filter_keeps_seating_named_dinners(self):
+        """Serenade and Anthem publish dinner as 'Early' / 'Late'; -m dinner
+        must keep them (an exact match on 'dinner' dropped every dinner)."""
+        out = self._run([
+            self._menu(1, "Early", "Royal MDR Welcome Aboard Dinner Menu", items=("Prime Rib",)),
+            self._menu(1, "Late", "Royal MDR Welcome Aboard Dinner Menu", items=("Prime Rib",)),
+            self._menu(2, "My Time Dining", "Royal MDR Italian Dinner Menu"),
+            self._menu(2, "First Seating", "Royal Main Dining Kids Version 3"),
+            self._menu(3, "Celebrity Select Dining", "MDR Dinner 03 EQ"),
+            self._menu(3, "Bar", "Royal Fleetwide Bar Premium Beverage Version 4"),
+            self._menu(3, "Breakfast", "Royal Main Dining Breakfast Version 6"),
+        ], meals=frozenset({"dinner"}))
+        for shown in ("Day 1 Early", "Day 1 Late", "Italian Dinner Menu", "Kids Version 3", "MDR Dinner 03 EQ"):
+            assert shown in out, shown
+        assert "Bar Premium" not in out and "Breakfast" not in out
+
+    def test_short_menu_name(self):
+        assert short_menu_name("Royal MDR A Taste of France Dinner Menu") == "A Taste of France Dinner"
+        assert short_menu_name("Royal Main Dining Lunch 1 Version 4") == "Lunch 1"
+        assert short_menu_name("Royal Main Dining Kids Version 2") == "Kids"
+        assert short_menu_name("Royal Main Dining Room Kids Menu") == "Kids"
+        assert short_menu_name("Royal Icon Inaugural Dinner Menu") == "Icon Inaugural Dinner"
+        assert short_menu_name("Celebrity EG Cosmopolitan Dinner Menu 1") == "EG Cosmopolitan Dinner 1"
+        assert short_menu_name("MDR Dinner 03 EQ") == "MDR Dinner 03 EQ"
+        assert short_menu_name("") == ""
+
+    def _table_menus(self):
+        return [
+            self._menu(1, "Early", "Royal MDR Welcome Aboard Dinner Menu", items=("Prime Rib",)),
+            self._menu(1, "Late", "Royal MDR Welcome Aboard Dinner Menu", items=("Prime Rib",)),
+            self._menu(1, "Dinner", "Royal Main Dining Kids Version 3", items=("Chicken Fingers",)),
+            self._menu(2, "Breakfast", "Royal Main Dining Breakfast Version 6"),
+            self._menu(3, "Lunch", "Royal Main Dining Lunch 1 Version 4"),
+            self._menu(3, "Dinner", "Royal MDR A Taste of France Dinner Menu"),
+        ]
+
+    def test_table_mode_prints_one_row_per_day(self):
+        out = self._run(self._table_menus(), meals=frozenset({"lunch", "dinner"}), table=True)
+        plain = [re.sub(r"\x1b\[[0-9;]*m", "", l) for l in out.splitlines()]
+        header = next(l for l in plain if l.startswith("Day"))
+        assert header.split() == ["Day", "Date", "Port", "Lunch", "Dinner"]   # no Breakfast column
+        rows = {l.split()[0]: l for l in plain if l[:1].isdigit()}
+        assert set(rows) == {"1", "2", "3"}
+        assert "Welcome Aboard Dinner / Kids" in rows["1"]      # Early + Late collapsed to one name
+        assert rows["1"].count("Welcome Aboard") == 1
+        cells2 = re.split(r"\s{2,}", rows["2"].strip())
+        assert cells2[2:] == ["At Sea", "-", "-"], cells2                     # breakfast-only day
+        assert "Lunch 1" in rows["3"] and "A Taste of France Dinner" in rows["3"]
+        assert "12/" in rows["1"] or "2026" in rows["1"]       # date column rendered
+        for detail in ("Prime Rib", "Chicken Fingers", "Starters"):
+            assert detail not in out                              # no item-level output
+
+    def test_table_mode_respects_kids_exclusion(self):
+        out = self._run(self._table_menus(), meals=frozenset({"dinner"}), include_kids=False, table=True)
+        assert "Kids" not in out and "Welcome Aboard Dinner" in out
+
+    def test_table_mode_without_menus_says_not_populated(self):
+        out = self._run([self._menu(1, "Breakfast", "Royal Main Dining Breakfast Version 6")],
+                        meals=frozenset({"dinner"}), table=True)
+        assert "not yet populated" in out
+
+    @staticmethod
+    def _run_main(argv):
+        """Drive main() with every network call mocked; returns the mocks by name."""
+        from contextlib import ExitStack
+        sailing = {'displayDate': '11/15/26', 'date': '20261115', 'voyageCode': 'AL07W001',
+                   'description': '7 Night Eastern Caribbean', 'duration': 7}
+        targets = {
+            'price': 'get_cruise_price_from_API', 'products': 'print_all_products',
+            'get_acts': 'get_all_activities_web', 'print_acts': 'print_all_activities',
+            'get_mdr': 'get_MDR_locations', 'print_mdr': 'print_MDR_menus',
+            'details': 'get_sailing_details_web',
+        }
+        mocks = {}
+        with ExitStack() as stack:
+            stack.enter_context(patch('BrowseRoyalCaribbeanPrice.setup_hybrid_logging'))
+            stack.enter_context(patch('BrowseRoyalCaribbeanPrice.get_system_currency', return_value='USD'))
+            stack.enter_context(patch('BrowseRoyalCaribbeanPrice.get_ships_web',
+                                      return_value=[{'name': 'Allure of the Seas', 'code': 'AL'}]))
+            stack.enter_context(patch('BrowseRoyalCaribbeanPrice.get_sailings_web', return_value=[sailing]))
+            stdin = stack.enter_context(patch('BrowseRoyalCaribbeanPrice.sys.stdin'))
+            stdin.isatty.return_value = False
+            for key, name in targets.items():
+                mocks[key] = stack.enter_context(patch(f'BrowseRoyalCaribbeanPrice.{name}'))
+            mocks['details'].return_value = {1: 'Port Canaveral'}
+            mocks['get_acts'].return_value = []
+            mocks['get_mdr'].return_value = ['MDR1']
+            main(argv)
+        return mocks
+
+    BASE_ARGV = ['-s', 'Allure', '-d', '11/15/26', '-c', 'System']
+
+    def test_main_passes_menu_options_through(self):
+        mocks = self._run_main(self.BASE_ARGV)
+        assert mocks['print_mdr'].call_args.kwargs == {'meals': None, 'include_kids': True, 'table': False}
+        mocks = self._run_main(self.BASE_ARGV + ['-m', 'lunch,dinner', '--nokidsmenus', '-t'])
+        assert mocks['print_mdr'].call_args.kwargs == {'meals': frozenset({'lunch', 'dinner'}),
+                                                       'include_kids': False, 'table': True}
+
+    def test_full_run_still_prints_every_section(self):
+        mocks = self._run_main(self.BASE_ARGV)
+        for called in ('price', 'products', 'get_acts', 'print_acts', 'get_mdr', 'print_mdr'):
+            mocks[called].assert_called_once()
+
+    def test_menus_only_skips_prices_products_and_activities(self):
+        mocks = self._run_main(self.BASE_ARGV + ['-M'])
+        for skipped in ('price', 'products', 'get_acts', 'print_acts'):
+            mocks[skipped].assert_not_called()
+        mocks['details'].assert_called_once_with('AL', '20261115')   # ports still feed the menu headers
+        mocks['get_mdr'].assert_called_once_with('AL', '20261115', True)
+        mocks['print_mdr'].assert_called_once()

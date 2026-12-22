@@ -34,12 +34,16 @@ Command-line options may be used in any combination.  They are:
 - -o, --sortorder: Sort each category in ascending or descending order, based on the sortkey value
 - -a, --activitysort: Sort onboard activities by date, alphabetically, or the default order from the server (default)
 - -w, --watchlistcodes: Display the codes for each product to put in `CheckRoyalCaribbeanPrice.py` product watchlist function (default no display)
+- -m, --meals: Only print these Main Dining Room menu services, comma-separated: breakfast, brunch, lunch, dinner (default: all of them), e.g. `-m lunch,dinner`. Dinner covers every seating (early, late, My Time, Celebrity Select)
+- -n, --nokidsmenus: Leave the kids menus out of the Main Dining Room menus (default: kids menus are printed)
+- -M, --menusonly: Only print the Main Dining Room menus; skips the cabin prices, add-on products and activities (much faster)
+- -t, --menutable: Print one line per day with the Main Dining Room menu names (per meal service) instead of the full menus; `-M -t -m lunch,dinner` gives just that table
 - -l, --logfile: Output also saves to file (eg. output.txt)
    
 Note: Due to API limiations, `BrowseRoyalCaribbeanPrice.py` only shows price for the default variant (eg. 1 Wifi device not 2, 12 evian bottles not 24), These items are for sale, but the API does not return price. The `CheckRoyalCaribbeanPrice.py` script will find the price for these.
 There are no plans to add price checking/price history to this script. Use the `CheckRoyalCaribbeanPrice.py` script for that. If you really want to check public prices which may not be representative of the real deal you can get, just use `RoyalPriceTracker.com`.
 
-Cruise activity schedule, such as trivia and game shows, often only populated a few days before the cruise. Look at sailing 0) or 1) in the list to get an idea of current activities on the ship. This is much faster than changing your cruise in the App! Will print MDR menus if available. For Royal, look for the "Dress Code" activity and for Celebrity look for "Tonight's Attire" activity to see the theme nights.
+Cruise activity schedule, such as trivia and game shows, often only populated a few days before the cruise. Look at sailing 0) or 1) in the list to get an idea of current activities on the ship. This is much faster than changing your cruise in the App! Will print MDR menus if available (`-m lunch,dinner` limits which meal services are shown; `-n` leaves out the kids menus). For Royal, look for the "Dress Code" activity and for Celebrity look for "Tonight's Attire" activity to see the theme nights.
 
 You can run this on the iPhone, following the [iPhone install directions](install-ios.md) and download the [BrowseRoyalCaribbeanPrice.py](https://raw.githubusercontent.com/jdeath/CheckRoyalCaribbeanPrice/refs/heads/main/BrowseRoyalCaribbeanPrice.py) to your phone, no need to edit as the Browse script does not need username/password.
 

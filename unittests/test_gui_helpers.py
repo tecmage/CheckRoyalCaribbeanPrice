@@ -275,3 +275,53 @@ def test_build_html_report_escapes():
     assert 'meta &lt;&amp;&gt; line' in doc
     assert 'body &lt;&amp;&gt; text' in doc
     assert '<&>' not in doc
+
+
+def test_build_cmd_browse_kids_menu_checkbox():
+    sdef = sdef_by_label('Cruise Planner Browser')
+    base = {'-s': 'Icon', '-d': '12/05/26'}
+    assert '-n' not in gui.build_cmd(sdef, None, base)
+    assert '-n' not in gui.build_cmd(sdef, None, {**base, '-n': False})
+    cmd = gui.build_cmd(sdef, None, {**base, '-n': True})
+    assert '-n' in cmd and 'True' not in cmd
+
+
+def test_build_cmd_browse_meals_passthrough():
+    sdef = sdef_by_label('Cruise Planner Browser')
+    base = {'-s': 'Icon', '-d': '12/05/26'}
+    assert '-m' not in gui.build_cmd(sdef, None, base)
+    assert '-m' not in gui.build_cmd(sdef, None, {**base, '-m': '  '})
+    cmd = gui.build_cmd(sdef, None, {**base, '-m': 'lunch,dinner'})
+    assert cmd[cmd.index('-m') + 1] == 'lunch,dinner'
+
+
+def test_browse_menu_defaults_are_a_gui_only_choice():
+    """The fork GUI opens with -m lunch,dinner and the kids checkbox unchecked.
+    The script's own default is every service, so this is a form default, not
+    a script change; every dropdown preset must be a value the script accepts."""
+    import BrowseRoyalCaribbeanPrice as browse
+    sdef = sdef_by_label('Cruise Planner Browser')
+    meals = next(f for f in sdef.fields if f.flag == '-m')
+    kids = next(f for f in sdef.fields if f.flag == '-n')
+    assert meals.kind == 'combo' and meals.default == 'lunch,dinner'
+    assert '' in meals.choices and 'lunch,dinner' in meals.choices
+    assert kids.kind == 'check' and not kids.default
+    assert browse.parse_meals(meals.default) == frozenset({'lunch', 'dinner'})
+    for preset in meals.choices:
+        browse.parse_meals(preset)
+
+
+def test_build_cmd_browse_menus_only_checkbox():
+    sdef = sdef_by_label('Cruise Planner Browser')
+    base = {'-s': 'Icon', '-d': '12/05/26'}
+    assert '-M' not in gui.build_cmd(sdef, None, base)
+    cmd = gui.build_cmd(sdef, None, {**base, '-M': True, '-m': 'lunch,dinner', '-n': True})
+    assert '-M' in cmd and '-n' in cmd and cmd[cmd.index('-m') + 1] == 'lunch,dinner'
+
+
+def test_build_cmd_browse_menu_table_checkbox():
+    sdef = sdef_by_label('Cruise Planner Browser')
+    base = {'-s': 'Icon', '-d': '12/05/26'}
+    assert '-t' not in gui.build_cmd(sdef, None, base)
+    cmd = gui.build_cmd(sdef, None, {**base, '-M': True, '-t': True})
+    assert '-M' in cmd and '-t' in cmd

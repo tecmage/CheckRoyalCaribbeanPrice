@@ -62,6 +62,7 @@ def build_account(config_path: str):
     with open(config_path) as f:
         data = crccl.expand_env_vars(yaml.safe_load(f)) or {}
     crccl.setup_hybrid_logging(data.get("logFile"))
+    crccl.set_bookings_user_agent(data.get("bookingsUserAgent"))
     global log, log_warn, log_err, friendly_names
     log, log_warn, log_err = crccl.log, crccl.log_warn, crccl.log_err
     friendly_names = {str(k): str(v)
@@ -170,11 +171,8 @@ def is_upgrade_candidate(booked_rank: Optional[int], booked_now: Optional[float]
 
 
 def fetch_bookings(account) -> List[Dict[str, Any]]:
-    brand_code = "R" if account.is_royal else "C"
-    url = f"https://aws-prd.api.rccl.com/v1/profileBookings/enriched/{account.access.id}"
-    resp = crccl._execute_api_request(account, "GET", url,
-                                      params={"brand": brand_code, "includeCheckin": "true"},
-                                      headers=crccl.PROFILE_BOOKINGS_HEADERS)
+    # Shared helper: this endpoint is Akamai-gated and needs the app identity
+    resp = crccl.fetch_profile_bookings(account)
     if resp is None:
         return []
     try:

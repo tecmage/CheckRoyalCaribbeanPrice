@@ -53,6 +53,8 @@ from CheckRoyalCaribbeanPrice import (
     above_age_on_sail_date,
     check_if_room_is_available,
     derive_balance_due,
+    is_group_booking,
+    resolve_group_balance,
     get_all_promotions,
     get_club_royale_tier,
     get_checkin_info,
@@ -5545,3 +5547,22 @@ class TestCheckForUpgrades:
         assert collected(on, {"url": _WATCH_URL, "stateroomType": "SUITE"}, False) is False
         # booked cruise + flag on: collect
         assert collected(on, booked, True) is True
+
+
+def test_group_booking_presumed_paid_after_final_payment():
+    group = {"bookingType": "G", "isDirect": False, "paidInFull": False}
+    assert is_group_booking(group) and is_group_booking({"bookingType": "GRP"})
+    assert not is_group_booking({"bookingType": "I", "isDirect": False})
+    unknown = derive_balance_due(group, [])
+    assert unknown == "TA_UNKNOWN"
+    assert resolve_group_balance(unknown, group, past_final_payment=True) == "GROUP_PRESUMED_PAID"
+    assert resolve_group_balance(unknown, group, past_final_payment=False) == "GROUP_UNKNOWN"
+
+
+def test_group_balance_never_overrides_a_real_answer_or_plain_ta_booking():
+    group = {"bookingType": "G"}
+    assert resolve_group_balance(True, group, True) is True       # a reported balance wins
+    assert resolve_group_balance(False, group, False) is False
+    assert resolve_group_balance(None, group, True) is None
+    ta = {"bookingType": "I", "isDirect": False}
+    assert resolve_group_balance("TA_UNKNOWN", ta, True) == "TA_UNKNOWN"

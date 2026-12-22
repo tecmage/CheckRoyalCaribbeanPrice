@@ -60,10 +60,16 @@ USER_AGENT_WEB = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:159.0) Gecko/2010
 APPKEY_WEB = 'hyNNqIPHHzaLzVpcICPdAdbFV8yvTsAm'
 # Akamai (Dec 2026, jdeath #153) 403s the profileBookings endpoint for browser
 # user-agents unless a short-lived akamai-bm-telemetry header rides along. The
-# Royal mobile app's identity is still let through, so every caller of
-# /v1/profileBookings/enriched must send these. Live-probed 2026-12-08: the
-# user-agent is the part that matters, and it only passes over a curl_cffi
-# impersonated session - plain `requests` is refused even with these headers.
+# cruise line's own mobile apps are still let through, so every caller of
+# /v1/profileBookings/enriched goes through fetch_profile_bookings(), which
+# sends these. Live-probed 2026-12-09:
+#  - the user-agent is the only part that matters, and it has to have the full
+#    app shape (a bare "royal/1.75.0" is refused); the version numbers are not
+#    checked, so these do not go stale when the app updates
+#  - it only passes over a curl_cffi impersonated session - plain `requests`
+#    is refused even with these headers
+#  - the non-enriched /v1/profileBookings/{id} is not blocked but carries only
+#    a dozen fields (no passengers, cabin or balance), so it can only count
 PROFILE_BOOKINGS_HEADERS = {
     'appkey': 'cdCNc04srNq4rBvKofw1aC50dsdSaPuc',
     'accept': 'application/json',
@@ -71,6 +77,12 @@ PROFILE_BOOKINGS_HEADERS = {
     'user-agent': 'royal/1.75.0 (com.rccl.royalcaribbean; build:2546; android 13) okhttp/4.12.0',
     'appversion': '1.75.0',
 }
+# Tried in order until one is not Akamai-blocked; the one that works is moved to
+# the front for the rest of the run. bookingsUserAgent in config.yaml goes first.
+PROFILE_BOOKINGS_USER_AGENTS = [
+    PROFILE_BOOKINGS_HEADERS['user-agent'],                 # Android app
+    'Royal/1.75.0 CFNetwork/1490.0.4 Darwin/23.2.0',        # iOS app
+]
 
 # API timeout / retry behavior
 # Seconds before giving up on an API call so a stalled connection cannot hang the run
@@ -958,6 +970,12 @@ class CheckinPaymentTracker:
                 elif r["balance_due"] is False:
                     pay += " (paid)"
                     pay_colors.append(GREEN)
+                elif r["balance_due"] == "GROUP_PRESUMED_PAID":
+                    pay += " (paid - presumed, group booking)"
+                    pay_colors.append(GREEN)
+                elif r["balance_due"] == "GROUP_UNKNOWN":
+                    pay += " (group booking - balance not available)"
+                    pay_colors.append(YELLOW)
                 elif r["balance_due"] == "TA_UNKNOWN":
                     pay += " (contact TA for balance)"
                     pay_colors.append(YELLOW)
@@ -1138,6 +1156,101 @@ def _execute_api_request(
         return response
     except Exception as e:
         return _handle_terminal_failure(e)
+
+
+def set_bookings_user_agent(user_agent: Optional[str]) -> None:
+    """Put the config's bookingsUserAgent (if any) first in the list
+    fetch_profile_bookings() tries; the built-in ones stay as fallbacks."""
+    user_agent = str(user_agent or "").strip()
+    if not user_agent:
+        return
+    if user_agent in PROFILE_BOOKINGS_USER_AGENTS:
+        PROFILE_BOOKINGS_USER_AGENTS.remove(user_agent)
+    PROFILE_BOOKINGS_USER_AGENTS.insert(0, user_agent)
+
+
+def _is_akamai_block(response: Any) -> bool:
+    """True for Akamai's edge 403 ("Access Denied" HTML), as opposed to a 403
+    or any other error from the cruise line's own API behind it."""
+    try:
+        if response.status_code != 403:
+            return False
+        server = str(response.headers.get("server", "")).lower()
+        return "akamai" in server or "access denied" in str(response.text)[:500].lower()
+    except Exception:
+        return False
+
+
+def _bookings_single_shot(account_info: AccountInfo, url: str, params: dict,
+                          headers: dict) -> Any:
+    """One direct GET that hands back the response whatever its status (the
+    engine swallows failures into None). None on a network error."""
+    access = account_info.access
+    final_headers = dict(headers)
+    final_headers.setdefault("Access-Token", access.token)
+    final_headers.setdefault("vds-id", access.id)
+    final_headers.setdefault("account-id", access.id)
+    if not any(k.lower() == "appkey" for k in final_headers):
+        final_headers["AppKey"] = APPKEY_WEB
+    try:
+        return access.session.request(method="GET", url=url, params=params,
+                                      headers=final_headers, timeout=REQUEST_TIMEOUT)
+    except Exception:
+        return None
+
+
+def fetch_profile_bookings(account_info: AccountInfo,
+                           include_checkin: bool = True) -> Optional[plain_requests.Response]:
+    """
+    GET the account's enriched profileBookings, working around the Akamai block
+    on that endpoint (see PROFILE_BOOKINGS_HEADERS).
+
+    Each user-agent in PROFILE_BOOKINGS_USER_AGENTS is tried through the normal
+    request engine. When the engine gives up, one direct re-ask tells an Akamai
+    block (try the next user-agent) from an ordinary failure (stop: the caller
+    reports it as before). If every user-agent is blocked, says so plainly and
+    uses the unblocked bare booking list to report how many bookings are
+    being withheld. Returns the response, or None.
+    """
+    account_id = account_info.access.id
+    brand_code = "R" if account_info.is_royal else "C"
+    params = {'brand': brand_code, 'includeCheckin': 'true' if include_checkin else 'false'}
+    url = f'https://aws-prd.api.rccl.com/v1/profileBookings/enriched/{account_id}'
+
+    blocked = 0
+    for user_agent in list(PROFILE_BOOKINGS_USER_AGENTS):
+        headers = dict(PROFILE_BOOKINGS_HEADERS)
+        headers['user-agent'] = user_agent
+        response = _execute_api_request(account_info, "GET", url, params=params, headers=headers)
+        if response is not None:
+            if PROFILE_BOOKINGS_USER_AGENTS[0] != user_agent:
+                # Remember the winner so later accounts skip the blocked ones
+                PROFILE_BOOKINGS_USER_AGENTS.remove(user_agent)
+                PROFILE_BOOKINGS_USER_AGENTS.insert(0, user_agent)
+            return response
+        if not _is_akamai_block(_bookings_single_shot(account_info, url, params, headers)):
+            return None     # ordinary failure (network, 5xx, expired token...)
+        blocked += 1
+
+    if not blocked:
+        return None
+    count_note = ""
+    plain = _bookings_single_shot(
+        account_info, f'https://aws-prd.api.rccl.com/v1/profileBookings/{account_id}',
+        {'brand': brand_code}, {})
+    try:
+        if plain is not None and plain.status_code == 200:
+            found = ((plain.json() or {}).get("payload") or {}).get("profileBookings") or []
+            count_note = (f" The account does have {len(found)} booking(s) on file - "
+                          f"only their details are being withheld.")
+    except Exception:
+        pass
+    log(f"{RED}The cruise line's bot protection (Akamai) refused the booking-details "
+        f"request (HTTP 403) for all {blocked} app identities tried.{count_note}{RESET}")
+    log(f"{YELLOW}This is a block on their side, not a problem with your login or config. "
+        f"Check the project page for an updated version, or set bookingsUserAgent in "
+        f"config.yaml to a current mobile-app user-agent.{RESET}")
+    return None
 
 
 def _extract_json_array(text: str, key: str) -> Optional[list[Any]]:
@@ -1952,12 +2065,9 @@ def get_voyages(
 
     # Get the current bookings from the servier
     brand_code = "R" if account_info.is_royal else "C"
-    params = {'brand': brand_code, 'includeCheckin': 'true'}
-    url = f'https://aws-prd.api.rccl.com/v1/profileBookings/enriched/{account_id}'
-    response = _execute_api_request(account_info, "GET", url, params=params,
-                                    headers=PROFILE_BOOKINGS_HEADERS)
+    response = fetch_profile_bookings(account_info)
     if response is None:
-        log(f"{YELLOW}Could not retrieve bookings after retries; skipping this account{RESET}")
+        log(f"{YELLOW}Could not retrieve bookings; skipping this account{RESET}")
         return
     bookings = response.json().get("payload", {}).get("profileBookings", [])
 
@@ -2169,10 +2279,11 @@ def get_voyages(
 
         balance_due = derive_balance_due(booking, cruise_paid_price_from_API)
         balance_due_amount = booking.get("balanceDueAmount")
+        past_final_payment = date.today() > final_payment_date
+        balance_due = resolve_group_balance(balance_due, booking, past_final_payment)
         if str(reservation_ID) in config.paid_reservations:
             balance_due = False   # user vouches for it (reservationsPaidInFull)
 
-        past_final_payment = date.today() > final_payment_date
         if payment_tracker is not None:
             payment_tracker.record_row({
                     "name": summary_name,
@@ -6003,6 +6114,9 @@ def load_config_objects(config_path: str) -> CruiseAppConfig:
     if data.get("currencyOverride", None) is not None:
         currency_override_present = True
 
+    # Optional override for the app identity the bookings endpoint is asked with
+    set_bookings_user_agent(data.get("bookingsUserAgent"))
+
     # Build and return the global master config object using data.get() for fallback defaults
     config = CruiseAppConfig(
         display_cruise_prices=data.get("displayCruisePrices", True),
@@ -6067,6 +6181,35 @@ def is_agency_booking(booking: dict) -> bool:
         return True
 
     return False
+
+
+def is_group_booking(booking: dict) -> bool:
+    """True for a group-block booking: profileBookings bookingType "G" (the
+    manage page calls the same bookings "GRP"), or an explicit group flag."""
+    if str(booking.get("bookingType", "")).upper() in ("G", "GRP", "GROUP"):
+        return True
+    return booking.get("groupBooking") is True or booking.get("groupBookingFlag") is True
+
+
+def resolve_group_balance(balance_due: Any, booking: dict, past_final_payment: bool) -> Any:
+    """
+    Royal publishes no payment figures at all for group bookings (Dec 2026: the
+    manage page's prices list is empty, its schedule's TOTAL has no amount, and
+    its payment page says to ask the travel agent), so they land on "TA_UNKNOWN".
+
+    Royal cancels bookings left unpaid after final payment, so a group booking
+    still active past its final-payment date with no balance reported is shown
+    as presumed paid - an inference, hence its own label rather than False.
+    Before that date the row just says the balance is not available. Any real
+    answer (True/False) and non-group agency bookings pass through unchanged.
+
+    paidInFull is NOT a usable signal for groups: it tracks reality for
+    individual agency bookings, but a group booking confirmed fully paid by its
+    owner (Dec 2026) still carried paidInFull=False well past final payment.
+    """
+    if balance_due != "TA_UNKNOWN" or not is_group_booking(booking):
+        return balance_due
+    return "GROUP_PRESUMED_PAID" if past_final_payment else "GROUP_UNKNOWN"
 
 
 def derive_balance_due(booking: dict, cruise_paid_price_from_api: Optional[List[dict]] = None) -> Optional[str]:

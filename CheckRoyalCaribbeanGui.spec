@@ -19,6 +19,7 @@ bundled_scripts = [
     'CheckRoyalCaribbeanCruiseHistory.py',
     'FindBackToBackCabins.py',
     'BrowseRoyalCaribbeanPrice.py',
+    'SearchRoyalCaribbeanCruises.py',
 ]
 datas += [(s, '.') for s in bundled_scripts]
 datas += [('SAMPLE-config.yaml', '.')]

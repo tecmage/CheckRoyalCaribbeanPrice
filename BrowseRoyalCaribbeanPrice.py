@@ -23,8 +23,8 @@ except ImportError:
     requests = plain_requests
     IMPERSONATE_ARGS = {}
 
-from datetime import datetime, date
-from typing import Any, Dict, List, Optional, Union
+from datetime import datetime, date, timedelta
+from typing import Any, Dict, List, Optional, Union, Collection
 from unicodedata import combining, normalize
 
 ##################################
@@ -1443,10 +1443,109 @@ def get_MDR_locations(ship_code: str, sail_date: str, is_royal: bool) -> List[st
     return venue_ids
 
 
-def print_MDR_menus(ship_code: str, sail_date: str, venue_ids: List[str], ports: Dict[int, str]) -> None:
+# Meal services -m/--meals can pick from. The API's timeOfDay is not always one
+# of these: a Nov 2026 scan of every ship's next sailing found Breakfast, Brunch,
+# Lunch and Dinner, but dinner also arrives as Early, Late, First Seating,
+# My Time Dining and Celebrity Select Dining/Early/Late depending on the ship,
+# and Wine / Bar are beverage lists.
+MDR_MEAL_SERVICES = ("breakfast", "brunch", "lunch", "dinner")
+
+
+def menu_service(time_of_day: str, menu_name: str = "") -> Optional[str]:
+    """Map a menu's timeOfDay (falling back to its name) onto one of
+    MDR_MEAL_SERVICES; None for beverage lists and anything unrecognised."""
+    tod = (time_of_day or "").strip().lower()
+    for service in MDR_MEAL_SERVICES:
+        if service in tod:
+            return service
+    # seating names are all dinner: Early, Late, First/Second Seating,
+    # My Time Dining, Celebrity Select Dining / Early / Late
+    if tod in ("early", "late") or tod.endswith(("early", "late", "seating", "dining")):
+        return "dinner"
+    lname = (menu_name or "").lower()
+    for service in MDR_MEAL_SERVICES:
+        if service in lname:
+            return service
+    return None
+
+
+def parse_meals(text: str) -> Optional[frozenset]:
+    """-m/--meals value -> lowercase service names, or None meaning every service.
+    Raises argparse.ArgumentTypeError for a service the dining room never publishes."""
+    names = [n.strip().lower() for n in (text or "").split(",") if n.strip()]
+    if not names or "all" in names:
+        return None
+    unknown = [n for n in names if n not in MDR_MEAL_SERVICES]
+    if unknown:
+        raise argparse.ArgumentTypeError(
+            f"unknown meal service {', '.join(unknown)}; choose from "
+            f"{', '.join(MDR_MEAL_SERVICES)} (comma-separated) or all")
+    return frozenset(names)
+
+
+def is_kids_menu(menu_name: str) -> bool:
+    """True for a dining room menu aimed at children, e.g. Royal's
+    'Royal Main Dining Kids Version 2' (published for both lunch and dinner)."""
+    return re.search(r"\b(kids?|child|children)\b", menu_name or "", re.IGNORECASE) is not None
+
+
+def short_menu_name(name: str) -> str:
+    """Compact menu name for the -t table: drops the brand prefix, a trailing
+    'Version N' and the word 'Menu'. 'Royal MDR A Taste of France Dinner Menu'
+    -> 'A Taste of France Dinner'; 'Royal Main Dining Kids Version 2' -> 'Kids'."""
+    s = re.sub(r"^(Royal MDR|Royal Main Dining Room|Royal Main Dining|Royal|Celebrity)\s+", "",
+               (name or "").strip())
+    s = re.sub(r"\s+Version\s+\d+$", "", s)
+    s = re.sub(r"\s+Menu(\s+\d+)?$", r"\1", s)
+    return s.strip() or (name or "").strip()
+
+
+def print_menu_table(venue_title: str, sail_date: str, ports: Dict[int, str],
+                     rows: Dict[int, Dict[str, List[str]]]) -> None:
+    """-t/--menutable: one line per itinerary day with the menu names per service
+    (rows: day -> service -> menu names, already filtered by -m/-n)."""
+    log(f"{GREEN}Main Dining Room menus by day - {sanitize_string(venue_title)}{RESET}")
+    if not rows:
+        log("Menus not yet populated; please check again later")
+        return
+    services = [s for s in MDR_MEAL_SERVICES if any(s in r for r in rows.values())]
+    services += sorted({s for r in rows.values() for s in r} - set(MDR_MEAL_SERVICES))
+    try:
+        day_one = datetime.strptime(sail_date, "%Y%m%d")
+    except (ValueError, TypeError):
+        day_one = None
+    header = ["Day", "Date", "Port"] + [s.title() for s in services]
+    lines = []
+    last_menu_day = max(rows)
+    for day in sorted(d for d in ports if d <= last_menu_day):
+        date_str = ((day_one + timedelta(days=day - 1)).strftime(DATE_DISPLAY_FORMAT).split(" ")[0]
+                    if day_one else "")
+        cells = [str(day), date_str, sanitize_string(ports.get(day, ""))]
+        for s in services:
+            names: List[str] = []
+            for n in rows.get(day, {}).get(s, []):
+                short = short_menu_name(n)
+                if short not in names:     # Early/Late seatings repeat the same menu
+                    names.append(short)
+            cells.append(" / ".join(names) if names else "-")
+        lines.append(cells)
+    widths = [max(len(r[i]) for r in [header] + lines) for i in range(len(header))]
+    fmt = "  ".join("{:<%d}" % w for w in widths)
+    log(f"{BLUE}{fmt.format(*header)}{RESET}")
+    for cells in lines:
+        log(fmt.format(*cells))
+    log("")
+
+
+def print_MDR_menus(ship_code: str, sail_date: str, venue_ids: List[str], ports: Dict[int, str],
+                    meals: Optional[Collection[str]] = None, include_kids: bool = True,
+                    table: bool = False) -> None:
     """
     Queries the mobile GraphQL gateway to retrieve and format detailed onboard dining
     room menus day-by-day, cross-referencing daily port itineraries.
+    meals limits the services printed (lowercase names such as {"lunch", "dinner"};
+    None = every service); include_kids=False leaves out the kids menus; table=True
+    prints one line per day with just the menu names instead of the full menus.
     """
     headers = {
         'AppKey': APPKEY_MOBILE_GRAPH,
@@ -1534,16 +1633,26 @@ def print_MDR_menus(ship_code: str, sail_date: str, venue_ids: List[str], ports:
             # unpublished venue must not discard all the remaining menus
             continue
 
+        table_rows: Dict[int, Dict[str, List[str]]] = {}   # day -> service -> names (-t)
         for menu in menus:
             if not menu:
                 continue
 
             day = menu.get("day")
-            time_of_day = menu.get("timeOfDay", "")
-            name = menu.get("name", "")
+            time_of_day = menu.get("timeOfDay") or ""
+            name = menu.get("name") or ""
+
+            # -m/--meals: only the requested services. timeOfDay is not always a
+            # meal name - dinner shows up as Early / Late / First Seating /
+            # My Time Dining / Celebrity Select ... depending on the ship
+            if meals is not None and menu_service(time_of_day, name) not in meals:
+                continue
 
             # Filter out unwanted drink/beverage data blocks
             if "Beverage" in name or "Wine" in name or "Wine" in time_of_day:
+                continue
+
+            if not include_kids and is_kids_menu(name):
                 continue
 
             # Defensive parsing against unexpected integer tracking errors
@@ -1554,6 +1663,12 @@ def print_MDR_menus(ship_code: str, sail_date: str, venue_ids: List[str], ports:
 
             # Skip unmatched ports (handles Celebrity edge-cases safely)
             if not port_title:
+                continue
+
+            if table:
+                # -t/--menutable: collect the names now, one table per venue below
+                service = menu_service(time_of_day, name) or time_of_day.strip().lower() or "other"
+                table_rows.setdefault(int(day), {}).setdefault(service, []).append(name)
                 continue
 
             log(f"{GREEN}Day {day} {time_of_day} {name}{RESET} : {port_title}")
@@ -1586,6 +1701,9 @@ def print_MDR_menus(ship_code: str, sail_date: str, venue_ids: List[str], ports:
 
                     log(title)
                 log("")
+
+        if table:
+            print_menu_table(venue.get("title") or "Main Dining Room", sail_date, ports, table_rows)
 
 
 ##################################
@@ -1675,6 +1793,10 @@ def main(args: list[str] | None = None) -> None:
     parser.add_argument('-o', '--sortorder', choices=['asc', 'desc'], default="asc", dest="sort_order", help='Set sorting order')
     parser.add_argument('-k', '--sortkey', choices=['price', 'alpha', 'default'], default="default", dest="sort_key", help='Set value to sort on')
     parser.add_argument('-w', '--watchlistcodes', action='store_true', dest="watchlist_codes", help='Show Codes For Watchlist')
+    parser.add_argument('-m', '--meals', type=parse_meals, default=None, help='Only print these Main Dining Room menu services, comma-separated: breakfast, brunch, lunch, dinner (default: all), e.g. -m lunch,dinner; dinner covers every seating (early, late, My Time)')
+    parser.add_argument('-n', '--nokidsmenus', action='store_true', dest="no_kids_menus", help='Leave the kids menus out of the Main Dining Room menus')
+    parser.add_argument('-M', '--menusonly', action='store_true', dest="menus_only", help='Only print the Main Dining Room menus; skip the cabin prices, add-on products and activities (much faster)')
+    parser.add_argument('-t', '--menutable', action='store_true', dest="menu_table", help='Print one line per day with the Main Dining Room menu names instead of the full menus (combine with -M for just the table)')
     parser.add_argument('-a', '--activitysort', choices=['date', 'alpha', 'default'], default="default", dest="activity_sort", help='Set activity sorting metric')
     parser.add_argument('-l', '--logfile', type=str, nargs='?', const='output.txt', dest="log_file", help='optional logfile, eg. output.txt')
     args = parser.parse_args(args)
@@ -1783,35 +1905,40 @@ def main(args: list[str] | None = None) -> None:
 
             is_royal = "of the Seas" in ship_name
 
-            if is_royal:
-                log("Direct Link To Royal Caribbean Cruise Planner Website: ")
-                link_root = "https://www.royalcaribbean.com/account/cruise-planner/category/beverage"
+            if args.menus_only:
+                log("Main Dining Room menus only (-M): skipping cabin prices, add-on products and activities.")
             else:
-                log("Direct Link To Celebrity Cruise Planner Website: ")
-                link_root = "https://www.celebritycruises.com/account/cruise-planner/category/drinks"
+                if is_royal:
+                    log("Direct Link To Royal Caribbean Cruise Planner Website: ")
+                    link_root = "https://www.royalcaribbean.com/account/cruise-planner/category/beverage"
+                else:
+                    log("Direct Link To Celebrity Cruise Planner Website: ")
+                    link_root = "https://www.celebritycruises.com/account/cruise-planner/category/drinks"
 
-            log(f"{link_root}?bookingId=123456&shipCode={ship_code}&sailDate={sailing['date']}")
-            log("")
+                log(f"{link_root}?bookingId=123456&shipCode={ship_code}&sailDate={sailing['date']}")
+                log("")
 
-            num_adults = 2
-            num_children = 0
-            get_cruise_price_from_API(currency, ship_code + sailing['voyageCode'], sailing['date'], num_adults, num_children, is_royal)
-            log("")
+                num_adults = 2
+                num_children = 0
+                get_cruise_price_from_API(currency, ship_code + sailing['voyageCode'], sailing['date'], num_adults, num_children, is_royal)
+                log("")
 
-            log("Gathering list of products.  This may take a few minutes; please be patient.")
-            log("These are public prices, sale prices for you could be less")
-            log("")
-            print_all_products(ship_code, sailing['date'], sailing['duration'], currency, args.sort_key, args.sort_order, args.watchlist_codes, ports)
+                log("Gathering list of products.  This may take a few minutes; please be patient.")
+                log("These are public prices, sale prices for you could be less")
+                log("")
+                print_all_products(ship_code, sailing['date'], sailing['duration'], currency, args.sort_key, args.sort_order, args.watchlist_codes, ports)
 
-            log("")
-            log("Gathering list of activities.  This may take a few minutes; please be patient.")
-            activities = get_all_activities_web(ship_code, sailing['date'])
-            print_all_activities(activities, args.activity_sort)
+                log("")
+                log("Gathering list of activities.  This may take a few minutes; please be patient.")
+                activities = get_all_activities_web(ship_code, sailing['date'])
+                print_all_activities(activities, args.activity_sort)
 
             log("")
             log("Gathering list of Main Dining Room Menus.  This may take a few minutes; please be patient.")
             mdr_names = get_MDR_locations(ship_code, sailing['date'], is_royal)
-            print_MDR_menus(ship_code, sailing['date'], mdr_names, ports)
+            print_MDR_menus(ship_code, sailing['date'], mdr_names, ports,
+                            meals=args.meals, include_kids=not args.no_kids_menus,
+                            table=args.menu_table)
         else:
             log("Invalid sailing selection")
     else:

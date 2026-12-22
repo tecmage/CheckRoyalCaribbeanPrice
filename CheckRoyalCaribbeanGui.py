@@ -325,8 +325,88 @@ SCRIPTS = [
               tip='Sort add-ons by price, alphabetically, or API order.'),
         Field('Activity sort', '-a', kind='choice', choices=('', 'date', 'alpha', 'default'), width=8,
               tip='Sort shore excursions/activities by date, alphabetically, or API order.'),
+        Field('MDR menus only', '-M', kind='check',
+              tip='Skip cabin prices, add-on products and activities and print only the '
+                  'Main Dining Room menus (much faster).'),
+        Field('Menu names table', '-t', kind='check',
+              tip='Print one line per day with the Main Dining Room menu names instead of '
+                  'the full menus. Tick "MDR menus only" too to get just the table.'),
+        # Fork GUI default: lunch and dinner only. The script itself prints every
+        # service unless -m is given, so upstream/CLI users are unaffected.
+        Field('MDR meals', '-m', kind='combo', default='lunch,dinner', width=14,
+              choices=('', 'lunch,dinner', 'dinner', 'lunch', 'breakfast,brunch'),
+              tip='Only print these Main Dining Room menu services, comma-separated: '
+                  'breakfast, brunch, lunch, dinner. Starts as lunch,dinner; clear the '
+                  'box for every service.'),
         Field('Show watchlist codes', '-w', kind='check',
               tip='Print the codes used for config.yaml watchlist entries.'),
+        Field('Exclude kids menus', '-n', kind='check',
+              tip='Leave the kids menus out of the Main Dining Room menus.'),
+    ]),
+    # Logs in with this tab's config only to read the loyalty number / state
+    # (needed for DP340); "Public prices only" skips the login.
+    ScriptDef('Cruise Search', 'SearchRoyalCaribbeanCruises.py', uses_config=True, fields=[
+        Field('From (YYYY-MM-DD)', '--start', width=11,
+              tip='Earliest sail date. Blank = tomorrow.'),
+        Field('To (YYYY-MM-DD)', '--end', width=11,
+              tip='Latest sail date. Blank = 18 months after the start.'),
+        Field('Nights', '--nights', kind='combo', width=7,
+              choices=('', '3-5', '6-8', '7', '7-10', '10+'),
+              tip='7 = exactly 7; 6-9 = range; 10+ = at least 10; -5 = at most 5.'),
+        Field('Ships', '--ships', width=18,
+              tip='Ship codes or names, comma-separated (WN, Utopia, Icon). Blank = any.'),
+        Field('Avoid ships', '--avoid-ships', width=14,
+              tip='Ship codes or names to leave out, comma-separated.'),
+        Field('Departure ports', '--ports', width=14,
+              tip='Port codes or names, comma-separated (FLL, MIA, Galveston, Seattle). Blank = any.'),
+        Field('Destinations', '--destinations', width=14,
+              tip='Destination codes or names: CARIB, BAHAM, Alaska, Europe, Mexico... Blank = any.'),
+        Field('Visits port', '--visits', width=10,
+              tip='Must call at one of these port codes, comma-separated (e.g. CCY for CocoCay).'),
+        Field('Cabin classes', '--classes', kind='combo', width=16,
+              choices=('', 'interior', 'oceanview', 'balcony', 'suite', 'balcony,suite',
+                       'interior,oceanview'),
+              tip='interior, oceanview, balcony, suite (comma-separated). Blank = all four; '
+                  'the cheapest wanted class drives the sort and the budget.'),
+        Field('Adults', '--adults', kind='int', default='1', width=4,
+              tip='DP340 only applies to 1 adult, no children.'),
+        Field('Exclude GTY', '--exclude-gty', kind='check',
+              tip='Leave out guarantee cabins (the line assigns your room) when live-pricing.'),
+        Field('Exclude Studio', '--exclude-studio', kind='check',
+              tip='Leave out Studio (solo) cabins when live-pricing.'),
+        Field('Children', '--children', kind='int', width=4),
+        Field('Max total $', '--max-price', kind='float', width=8,
+              tip='Ceiling on the party total (fare + taxes) for the cheapest wanted class.'),
+        Field('Max $/night', '--max-per-night', kind='float', width=7,
+              tip='Ceiling on the party total per night.'),
+        Field('Sort', '--sort', kind='choice', choices=('price', 'pernight', 'date'), default='price',
+              width=9),
+        Field('Rows', '--limit', kind='int', default='30', width=5,
+              tip='How many sailings to list.'),
+        Field('Live-price', '--reprice', kind='int', default='30', width=5,
+              tip='Live-price this many of the cheapest matches with your loyalty number, '
+                  'state and DP340 (two requests each in compare mode). 0 = search prices only.'),
+        Field('DP340', '--dp340', kind='choice', choices=('auto', 'compare', 'on', 'off'),
+              default='auto', width=8,
+              tip='Diamond Plus single-supplement code (solo, 1 adult). auto/compare: show the '
+                  'price with DP340 and the saving vs without; on: DP340 price only (faster); off: never.'),
+        Field('Account (# or name)', '--account', width=10,
+              tip="Which accountInfo entry in this tab's config: 1-based number or part of "
+                  'the username. Blank = the first.'),
+        Field('Senior (55+)', '--senior', kind='check'),
+        Field('Military', '--military', kind='check'),
+        Field('Back-to-backs', '--b2b', kind='check',
+              tip='Also list chains of consecutive sailings (next leg leaves the same port the '
+                  'day the previous one returns) whose COMBINED nights meet Nights - e.g. a '
+                  '3-night + 4-night for 7 - even when each leg alone does not.'),
+        Field('B2B max legs', '--b2b-legs', kind='int', default='2', width=4,
+              tip='Most sailings in one chain (2-4).'),
+        Field('B2B ship change OK', '--b2b-ship-change', kind='check',
+              tip='Allow switching ships between legs (same port, same day).'),
+        Field('Booking links', '--links', kind='check',
+              tip='List the royalcaribbean.com booking link for each row under the table.'),
+        Field('Public prices only', '--public', kind='check',
+              tip='Skip the login: no loyalty number, residency rate or DP340.'),
     ]),
 ]
 

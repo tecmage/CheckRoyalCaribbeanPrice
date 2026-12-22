@@ -52,6 +52,7 @@ def load_accounts(config_path: str) -> Tuple[List[Any], List[str], Optional[str]
     with open(config_path) as f:
         data = crccl.expand_env_vars(yaml.safe_load(f)) or {}
     crccl.setup_hybrid_logging(data.get("logFile"))
+    crccl.set_bookings_user_agent(data.get("bookingsUserAgent"))
     history_db = data.get("historyDb")
     sailed_file = str(data.get("sailedBookingsFile") or SAILED_FILE_DEFAULT)
 
@@ -92,21 +93,14 @@ def load_accounts(config_path: str) -> Tuple[List[Any], List[str], Optional[str]
     return accounts, skipped, history_db, sailed_file
 
 
-def api_get(account, url: str, params: Optional[Dict[str, str]] = None,
-            extra_headers: Optional[Dict[str, str]] = None) -> Optional[Dict[str, Any]]:
-    """Single-shot GET through the logged-in session; on failure show the error body.
-    extra_headers override the web defaults case-insensitively (the bookings
-    endpoint needs the mobile app identity - crccl.PROFILE_BOOKINGS_HEADERS)."""
+def api_get(account, url: str, params: Optional[Dict[str, str]] = None) -> Optional[Dict[str, Any]]:
+    """Single-shot GET through the logged-in session; on failure show the error body."""
     headers = {
         "Access-Token": account.access.token,
         "AppKey": crccl.APPKEY_WEB,
         "account-id": account.access.id,
         "vds-id": account.access.id,
     }
-    if extra_headers:
-        overridden = {k.lower() for k in extra_headers}
-        headers = {k: v for k, v in headers.items() if k.lower() not in overridden}
-        headers.update(extra_headers)
     try:
         resp = account.access.session.get(url, params=params, headers=headers, timeout=15)
     except Exception as e:
@@ -1041,11 +1035,13 @@ def show_shared_rooms(histories: List[Tuple[str, List[Dict[str, Any]]]],
 # Upcoming bookings (roommates come straight from the API)
 ##################################
 def fetch_bookings(account, idx: int) -> List[Dict[str, Any]]:
-    brand_code = "R" if account.is_royal else "C"
-    url = f"https://aws-prd.api.rccl.com/v1/profileBookings/enriched/{account.access.id}"
-    data = api_get(account, url, {"brand": brand_code, "includeCheckin": "true"},
-                   extra_headers=crccl.PROFILE_BOOKINGS_HEADERS)
-    if not data:
+    # Shared helper: this endpoint is Akamai-gated and needs the app identity
+    resp = crccl.fetch_profile_bookings(account)
+    if resp is None:
+        return []
+    try:
+        data = resp.json()
+    except ValueError:
         return []
     return ((data or {}).get("payload") or {}).get("profileBookings") or []
 
