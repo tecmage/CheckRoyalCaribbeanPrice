@@ -32,10 +32,13 @@ USE_COLOR = True
 # Do Not Edit Below Here
 ###############################################################################
 APP_KEY = "hyNNqIPHHzaLzVpcICPdAdbFV8yvTsAm"
+APPKEY_APP = 'cdCNc04srNq4rBvKofw1aC50dsdSaPuc'
+
 MOBILE_USER_AGENT = (
     "Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) "
     "AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1"
 )
+USER_AGENT_APP = 'royal/1.82.1 (com.rccl.royalcaribbean; build:2593; android 15) okhttp/4.12.1'
 DATE_DISPLAY_FORMAT = "%x"  # Uses the system/locale date format
 
 if USE_COLOR:
@@ -388,9 +391,9 @@ def run_audit(auth: AuthSession, line_name: str, curr_override: str) -> None:
     ship_dict = get_ship_dictionary(auth.session)
     headers = {
         "Access-Token": auth.access_token,
-        "AppKey": APP_KEY,
+        "AppKey": APPKEY_APP,
         "vds-id": auth.account_id,
-        "User-Agent": MOBILE_USER_AGENT,
+        "User-Agent": USER_AGENT_APP,
     }
     params = {"brand": brand_code, "includeCheckin": "false"}
 

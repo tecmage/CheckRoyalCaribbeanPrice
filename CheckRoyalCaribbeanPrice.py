@@ -56,31 +56,31 @@ from urllib.parse import parse_qs, quote, urlencode, urlparse
 # Global Constants & Variables
 ##################################
 # Immutable configuration settings
-USER_AGENT_WEB = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:159.0) Gecko/20100101 Firefox/159.0'
+USER_AGENT_WEB = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:161.0) Gecko/20100101 Firefox/161.0'
 APPKEY_WEB = 'hyNNqIPHHzaLzVpcICPdAdbFV8yvTsAm'
+USER_AGENT_APP = 'royal/1.82.1 (com.rccl.royalcaribbean; build:2593; android 15) okhttp/4.12.1'
+APPKEY_APP = 'cdCNc04srNq4rBvKofw1aC50dsdSaPuc'
 # Akamai (Dec 2026, jdeath #153) 403s the profileBookings endpoint for browser
 # user-agents unless a short-lived akamai-bm-telemetry header rides along. The
 # cruise line's own mobile apps are still let through, so every caller of
 # /v1/profileBookings/enriched goes through fetch_profile_bookings(), which
 # sends these. Live-probed 2026-12-09:
 #  - the user-agent is the only part that matters, and it has to have the full
-#    app shape (a bare "royal/1.75.0" is refused); the version numbers are not
-#    checked, so these do not go stale when the app updates
+#    app shape (a bare "royal/1.75.0" is refused)
 #  - it only passes over a curl_cffi impersonated session - plain `requests`
 #    is refused even with these headers
 #  - the non-enriched /v1/profileBookings/{id} is not blocked but carries only
 #    a dozen fields (no passengers, cabin or balance), so it can only count
+# Header set follows jdeath's (05eda34: app 1.82.1, no platform/appversion).
 PROFILE_BOOKINGS_HEADERS = {
-    'appkey': 'cdCNc04srNq4rBvKofw1aC50dsdSaPuc',
+    'appkey': APPKEY_APP,
     'accept': 'application/json',
-    'platform': 'android',
-    'user-agent': 'royal/1.75.0 (com.rccl.royalcaribbean; build:2546; android 13) okhttp/4.12.0',
-    'appversion': '1.75.0',
+    'user-agent': USER_AGENT_APP,
 }
 # Tried in order until one is not Akamai-blocked; the one that works is moved to
 # the front for the rest of the run. bookingsUserAgent in config.yaml goes first.
 PROFILE_BOOKINGS_USER_AGENTS = [
-    PROFILE_BOOKINGS_HEADERS['user-agent'],                 # Android app
+    USER_AGENT_APP,                                          # Android app
     'Royal/1.75.0 CFNetwork/1490.0.4 Darwin/23.2.0',        # iOS app
 ]
 
@@ -2810,8 +2810,13 @@ def _report_upgrades(url_params: CruiseURLParams, results: Dict[str, Any],
     if hits:
         basis_tag = (f"category difference vs {rate_anchor_label}" if prefer_rate
                      else f"vs {basis_label}")
+        friendly = reservation_friendly_name(reservation_id)
+        if reservation_id and friendly:
+            res_ref = f"#{reservation_id} ({friendly})"
+        else:
+            res_ref = f"#{reservation_id or '?'}"
         body = (f"{len(hits)} upgrade option(s) at or below {sym}{threshold:,.2f} for "
-                f"{pre_string} #{reservation_id or '?'} ({basis_tag}):\n"
+                f"{pre_string} {res_ref} ({basis_tag}):\n"
                 + "\n".join(f"- {h}" for h in hits))
         if any("[refundable rate]" in h for h in hits):
             body += ("\n[refundable rate] = quoted on a refundable-deposit fare; your NRD booking can "
@@ -2821,7 +2826,8 @@ def _report_upgrades(url_params: CruiseURLParams, results: Dict[str, Any],
                      "switching this refundable booking to NRD (allowed before final payment, one-way).")
         log(f"\t{RED}{body}{RESET}")
         if apobj is not None:
-            apobj.notify(body=body, title='Cruise Upgrade Opportunity', body_format=NotifyFormat.TEXT)
+            notify_title = reservation_notification_title('Cruise Upgrade Opportunity', reservation_id)
+            apobj.notify(body=body, title=notify_title, body_format=NotifyFormat.TEXT)
 
 
 ##################################
@@ -3596,7 +3602,10 @@ def get_cruise_price(account_info: AccountInfo,
             else:
                 log(RED + text_string + RESET)
                 if apobj is not None:
-                    apobj.notify(body=text_string, title='Cruise Price Alert', body_format=NotifyFormat.TEXT)
+                    res_label = format_reservation_label(reservation_id)
+                    notify_body = f"{res_label}\n{text_string}" if res_label else text_string
+                    notify_title = reservation_notification_title('Cruise Price Alert', reservation_id)
+                    apobj.notify(body=notify_body, title=notify_title, body_format=NotifyFormat.TEXT)
                     notified = True
                 rebook_decision = "rebook"
 
@@ -4290,7 +4299,10 @@ def get_new_order_price(
         else:
             log(RED + text + RESET)
             if apobj is not None:
-                apobj.notify(body=text, title='Cruise Addon Price Alert', body_format=NotifyFormat.TEXT)
+                res_label = format_reservation_label(reservation_ID)
+                notify_body = f"{res_label}\n{text}" if res_label else text
+                notify_title = reservation_notification_title('Cruise Addon Price Alert', reservation_ID)
+                apobj.notify(body=notify_body, title=notify_title, body_format=NotifyFormat.TEXT)
                 notified = True
             rebook_decision = "consider_booking" if for_watch else "rebook"
     else:
@@ -5185,6 +5197,45 @@ def notifier_for(account_info: Optional[AccountInfo]) -> Optional[Apprise]:
     return config.apobj
 
 
+def reservation_friendly_name(reservation_id: Any) -> Optional[str]:
+    """Return the configured friendly name for a reservation ID, if any."""
+    if reservation_id is None:
+        return None
+    names = getattr(config, "reservation_names", None)
+    if not isinstance(names, dict) or not names:
+        return None
+    target = str(reservation_id)
+    name = names.get(target)
+    if name is None:
+        # Handle unquoted integer YAML keys (e.g. 1234567: "Summer Cruise")
+        for key, val in names.items():
+            if str(key) == target:
+                name = val
+                break
+    if name is None:
+        return None
+    text = str(name).strip()
+    return text or None
+
+
+def format_reservation_label(reservation_id: Any) -> str:
+    """Format 'Reservation #<id> (<friendly name>)' or 'Reservation #<id>'."""
+    if reservation_id is None:
+        return ""
+    friendly = reservation_friendly_name(reservation_id)
+    if friendly:
+        return f"Reservation #{reservation_id} ({friendly})"
+    return f"Reservation #{reservation_id}"
+
+
+def reservation_notification_title(base_title: str, reservation_id: Any) -> str:
+    """Append the reservation friendly name to a notification title when configured."""
+    friendly = reservation_friendly_name(reservation_id)
+    if not friendly:
+        return base_title
+    return f"{base_title} - {friendly}"
+
+
 def parse_price_alert_exclusions(raw: Any) -> List[PriceAlertExclusion]:
     """Require explicit identifiers so malformed rules cannot broaden a mute."""
     if raw is None:
@@ -5637,7 +5688,15 @@ def read_reservation_state(path: Path) -> dict:
 
 def availability_message(booking: dict, category: AvailabilityCategory, candidates: list) -> str:
     label = availability_category_label(category.category)
-    lines = [f"{label}: {booking['shipCode']} sailing {availability_date(booking['sailDate']).isoformat()}"]
+    ship_label = booking.get("shipName")
+    if not isinstance(ship_label, str) or not ship_label.strip():
+        ship_label = booking["shipCode"]
+    else:
+        ship_label = ship_label.strip()
+    lines = [f"{label}: {ship_label} sailing {availability_date(booking['sailDate']).isoformat()}"]
+    res_label = format_reservation_label(booking.get("bookingId"))
+    if res_label:
+        lines.append(res_label)
     lines.append("Inventory released; personal conflicts not checked.")
     for result in candidates:
         lines.extend(["", f"{result.title}:"])
@@ -5654,7 +5713,8 @@ def availability_message(booking: dict, category: AvailabilityCategory, candidat
     return "\n".join(lines)
 
 
-def availability_notification_error(account: AccountInfo, body: Optional[str] = None) -> Optional[str]:
+def availability_notification_error(account: AccountInfo, body: Optional[str] = None,
+                                    title: str = "Cruise Reservation Availability") -> Optional[str]:
     """Preflight all destinations without sending or changing notification settings.
 
     Isolate Apprise's formatting/overflow preview here instead of maintaining a
@@ -5668,7 +5728,7 @@ def availability_notification_error(account: AccountInfo, body: Optional[str] = 
     errors = []
     try:
         prepared = list(notifier._create_notify_gen(
-            body=body, title="Cruise Reservation Availability", body_format=NotifyFormat.TEXT))
+            body=body, title=title, body_format=NotifyFormat.TEXT))
         if not prepared:
             return "No notification destinations matched; check apprise configuration"
         for service, message in prepared:
@@ -5727,10 +5787,11 @@ def deliver_availability(settings: AvailabilitySettings, account: AccountInfo, b
             log(f"          {len(result.times)} available times across {days} day(s); "
                 "showing the first 6. See Cruise Planner for all times.")
     usable = not results or any(result.state != "unknown" for result in results)
+    title = reservation_notification_title("Cruise Reservation Availability", booking.get("bookingId"))
     if settings.dry_run:
         available = [result for result in results if result.state == "available"]
         error = availability_notification_error(
-            account, availability_message(booking, category, available) if available else None)
+            account, availability_message(booking, category, available) if available else None, title=title)
         if error:
             log_warn(f"        {YELLOW}{error}{RESET}")
         log(f"        {YELLOW}Availability dry run: no availability notifications or state changes{RESET}")
@@ -5778,7 +5839,7 @@ def deliver_availability(settings: AvailabilitySettings, account: AccountInfo, b
                 changed = True
 
         body = availability_message(booking, category, candidates) if candidates else None
-        notification_error = availability_notification_error(account, body)
+        notification_error = availability_notification_error(account, body, title=title)
         if notification_error:
             log_warn(f"        {RED}{notification_error}{RESET}")
         sent = notification_error is None
@@ -5787,7 +5848,7 @@ def deliver_availability(settings: AvailabilitySettings, account: AccountInfo, b
             try:
                 with suppress_availability_notification_info():
                     sent = bool(notifier.notify(body=body,
-                        title="Cruise Reservation Availability", body_format=NotifyFormat.TEXT))
+                        title=title, body_format=NotifyFormat.TEXT))
             except Exception:
                 sent = False
             if sent:
